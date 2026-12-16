@@ -1,0 +1,2286 @@
+{
+  "datasets": [
+    {
+      "name": "sunvolt_customers",
+      "displayName": "SunVolt Customers — Purchase KPIs",
+      "config": {
+        "source": "workspace.default.sunvolt_customer_clean",
+        "measures": [
+          {
+            "name": "customers",
+            "expr": "COUNT(DISTINCT customer_id)"
+          },
+          {
+            "name": "purchasers",
+            "expr": "SUM(purchase_flag)"
+          },
+          {
+            "name": "non_buyers",
+            "expr": "COUNT(DISTINCT CASE WHEN purchase_flag = 0 THEN customer_id END)"
+          },
+          {
+            "name": "purchase_rate",
+            "displayName": "Purchase Rate",
+            "expr": "AVG(purchase_flag)",
+            "format": {
+              "type": "percentage",
+              "decimalPlaces": {
+                "type": "exact",
+                "places": 1.0
+              }
+            }
+          },
+          {
+            "name": "pacific_rate",
+            "displayName": "Best Region Rate (Pacific)",
+            "expr": "AVG(purchase_flag) FILTER (WHERE region = 'Pacific')",
+            "format": {
+              "type": "percentage",
+              "decimalPlaces": {
+                "type": "exact",
+                "places": 1.0
+              }
+            }
+          },
+          {
+            "name": "north_america_rate",
+            "displayName": "North America Rate",
+            "expr": "AVG(purchase_flag) FILTER (WHERE region = 'North America')",
+            "format": {
+              "type": "percentage",
+              "decimalPlaces": {
+                "type": "exact",
+                "places": 1.0
+              }
+            }
+          }
+        ],
+        "version": "1.1",
+        "comment": "SunVolt customer base (1,000 customers, 481 buyers) with purchase KPIs by age, marital status, dependents, income, region, and installer distance",
+        "dimensions": [
+          {
+            "name": "age_band",
+            "displayName": "Age Group",
+            "expr": "CASE age_group WHEN 'Under 30' THEN '1. Under 30' WHEN '30-39' THEN '2. 30-39' WHEN '40-49' THEN '3. 40-49' WHEN '50-59' THEN '4. 50-59' ELSE '5. 60+' END"
+          },
+          {
+            "name": "marital_status",
+            "expr": "marital_status"
+          },
+          {
+            "name": "dependents",
+            "displayName": "Number of Dependents",
+            "expr": "CAST(household_dependents AS STRING)"
+          },
+          {
+            "name": "income_level",
+            "displayName": "Income Band",
+            "expr": "CASE income_band WHEN '<30k' THEN '1. Under $30k' WHEN '30k-49k' THEN '2. $30k-49k' WHEN '50k-69k' THEN '3. $50k-69k' WHEN '70k-99k' THEN '4. $70k-99k' ELSE '5. $100k+' END"
+          },
+          {
+            "name": "region",
+            "expr": "region"
+          },
+          {
+            "name": "distance_from_installer",
+            "displayName": "Distance from Installer",
+            "expr": "CASE distance_band WHEN '0-1 km' THEN '1. 0-1 km' WHEN '1-2 km' THEN '2. 1-2 km' WHEN '2-5 km' THEN '3. 2-5 km' WHEN '5-10 km' THEN '4. 5-10 km' ELSE '5. 10+ km' END"
+          },
+          {
+            "name": "homeowner_status",
+            "expr": "homeowner_status"
+          }
+        ]
+      }
+    },
+    {
+      "name": "sunvolt_opportunity",
+      "displayName": "SunVolt Untapped Opportunity Segments",
+      "config": {
+        "source": "WITH b AS (\n  SELECT\n    AVG(CASE WHEN marital_status = 'Single' THEN purchase_flag END) AS singles,\n    AVG(purchase_flag) AS overall,\n    AVG(CASE WHEN homeowner_status = 'Yes' THEN purchase_flag END) AS owners,\n    AVG(CASE WHEN region = 'Pacific' THEN purchase_flag END) AS pacific,\n    AVG(CASE WHEN distance_band = '0-1 km' THEN purchase_flag END) AS closest\n  FROM workspace.default.sunvolt_customer_clean\n)\nSELECT segment, n_customers, rate, gap_pts, extra_buyers\nFROM (\n  SELECT '1. Married customers' AS segment, COUNT(*) AS n_customers, AVG(purchase_flag) AS rate,\n         AVG(purchase_flag) - (SELECT singles FROM b) AS gap_pts,\n         GREATEST(0, ((SELECT singles FROM b) - AVG(purchase_flag)) * COUNT(*)) AS extra_buyers\n  FROM workspace.default.sunvolt_customer_clean WHERE marital_status = 'Married'\n  UNION ALL\n  SELECT '2. Married homeowners aged 40-49', COUNT(*), AVG(purchase_flag),\n         AVG(purchase_flag) - (SELECT overall FROM b),\n         GREATEST(0, ((SELECT overall FROM b) - AVG(purchase_flag)) * COUNT(*))\n  FROM workspace.default.sunvolt_customer_clean\n  WHERE marital_status = 'Married' AND homeowner_status = 'Yes' AND age_group = '40-49'\n  UNION ALL\n  SELECT '3. Large households (4-5 dependents)', COUNT(*), AVG(purchase_flag),\n         AVG(purchase_flag) - (SELECT overall FROM b),\n         GREATEST(0, ((SELECT overall FROM b) - AVG(purchase_flag)) * COUNT(*))\n  FROM workspace.default.sunvolt_customer_clean WHERE household_dependents >= 4\n  UNION ALL\n  SELECT '4. Renters', COUNT(*), AVG(purchase_flag),\n         AVG(purchase_flag) - (SELECT owners FROM b),\n         GREATEST(0, ((SELECT owners FROM b) - AVG(purchase_flag)) * COUNT(*))\n  FROM workspace.default.sunvolt_customer_clean WHERE homeowner_status = 'No'\n  UNION ALL\n  SELECT '5. Customers 10+ km from installer', COUNT(*), AVG(purchase_flag),\n         AVG(purchase_flag) - (SELECT closest FROM b),\n         GREATEST(0, ((SELECT closest FROM b) - AVG(purchase_flag)) * COUNT(*))\n  FROM workspace.default.sunvolt_customer_clean WHERE distance_band = '10+ km'\n  UNION ALL\n  SELECT '6. North America region', COUNT(*), AVG(purchase_flag),\n         AVG(purchase_flag) - (SELECT pacific FROM b),\n         GREATEST(0, ((SELECT pacific FROM b) - AVG(purchase_flag)) * COUNT(*))\n  FROM workspace.default.sunvolt_customer_clean WHERE region = 'North America'\n) t",
+        "measures": [
+          {
+            "name": "customers",
+            "expr": "SUM(n_customers)",
+            "displayName": "Customers"
+          },
+          {
+            "name": "current_rate",
+            "expr": "AVG(rate)",
+            "displayName": "Current Rate",
+            "format": {
+              "type": "percentage",
+              "decimalPlaces": {
+                "type": "exact",
+                "places": 1.0
+              }
+            }
+          },
+          {
+            "name": "gap_to_benchmark",
+            "expr": "AVG(gap_pts)",
+            "displayName": "Gap to Benchmark",
+            "format": {
+              "type": "percentage",
+              "decimalPlaces": {
+                "type": "exact",
+                "places": 1.0
+              }
+            }
+          },
+          {
+            "name": "est_extra_buyers",
+            "expr": "SUM(extra_buyers)",
+            "displayName": "Est. Extra Buyers",
+            "format": {
+              "type": "number",
+              "decimalPlaces": {
+                "type": "exact",
+                "places": 0.0
+              }
+            }
+          }
+        ],
+        "version": "1.1",
+        "comment": "Untapped SunVolt segments sized against their best comparable benchmark group, with estimated extra buyers if each segment converted at benchmark rate",
+        "dimensions": [
+          {
+            "name": "segment",
+            "expr": "segment",
+            "displayName": "Untapped Segment"
+          }
+        ]
+      }
+    },
+    {
+      "name": "sunvolt_details",
+      "displayName": "SunVolt Customers — Full Data",
+      "queryLines": [
+        "SELECT\n",
+        "  customer_id,\n",
+        "  age,\n",
+        "  age_group,\n",
+        "  gender,\n",
+        "  marital_status,\n",
+        "  household_dependents,\n",
+        "  education_level,\n",
+        "  occupation,\n",
+        "  annual_income,\n",
+        "  income_band,\n",
+        "  homeowner_status,\n",
+        "  vehicles_owned,\n",
+        "  distance_band,\n",
+        "  distance_order,\n",
+        "  region,\n",
+        "  purchased,\n",
+        "  purchase_flag,\n",
+        "  purchased_binary\n",
+        "FROM\n",
+        "  sunvolt_customer_clean"
+      ],
+      "catalog": "workspace",
+      "schema": "default"
+    }
+  ],
+  "pages": [
+    {
+      "name": "122da15f",
+      "displayName": "Executive Overview",
+      "layout": [
+        {
+          "widget": {
+            "name": "title_situation",
+            "spec": {
+              "widgetType": "text",
+              "version": 1,
+              "verticalAlign": "center",
+              "encodings": {
+                "text": {
+                  "lines": [
+                    "# EXECUTIVE GROWTH DASHBOARD\n",
+                    "\n",
+                    "**Aim: Shows overall sales performance and the main factors affecting purchases.**"
+                  ],
+                  "fields": []
+                }
+              }
+            },
+            "specExtensions": {
+              "widgetBackgroundColor": {
+                "light": "#F4F6F8"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 12,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi_customers",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "sunvolt_customers",
+                  "fields": [
+                    {
+                      "name": "measure(customers)",
+                      "expression": "MEASURE(`customers`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "value": "Total Customers",
+                  "fields": []
+                }
+              },
+              "sparkChart": {
+                "hide": true
+              },
+              "version": 2,
+              "style": {
+                "fontColor": {
+                  "light": "#142D4E"
+                }
+              },
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "measure(customers)",
+                  "format": {
+                    "abbreviation": "none",
+                    "type": "number-plain"
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 4,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi_purchasers",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "sunvolt_customers",
+                  "fields": [
+                    {
+                      "name": "measure(purchasers)",
+                      "expression": "MEASURE(`purchasers`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "value": "Solar Purchasers",
+                  "fields": []
+                }
+              },
+              "sparkChart": {
+                "hide": true
+              },
+              "version": 2,
+              "style": {
+                "fontColor": {
+                  "light": "#142D4E"
+                }
+              },
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "measure(purchasers)",
+                  "format": {
+                    "abbreviation": "none",
+                    "type": "number-plain"
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 4,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi_non_buyers",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "sunvolt_customers",
+                  "fields": [
+                    {
+                      "name": "measure(non_buyers)",
+                      "expression": "MEASURE(`non_buyers`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "value": "Non-Buyers",
+                  "fields": []
+                }
+              },
+              "sparkChart": {
+                "hide": true
+              },
+              "version": 2,
+              "style": {
+                "fontColor": {
+                  "light": "#142D4E"
+                }
+              },
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "measure(non_buyers)",
+                  "format": {
+                    "abbreviation": "none",
+                    "type": "number-plain"
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 4,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi_rate",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "sunvolt_customers",
+                  "fields": [
+                    {
+                      "name": "measure(purchase_rate)",
+                      "expression": "MEASURE(`purchase_rate`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "value": "Purchase Rate",
+                  "fields": []
+                }
+              },
+              "sparkChart": {
+                "hide": true
+              },
+              "version": 2,
+              "style": {
+                "fontColor": {
+                  "light": "#142D4E"
+                }
+              },
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "measure(purchase_rate)",
+                  "format": {
+                    "decimalPlaces": {
+                      "places": 1,
+                      "type": "exact"
+                    },
+                    "type": "number-percent"
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 9,
+            "y": 4,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "chart_age",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "sunvolt_customers",
+                  "fields": [
+                    {
+                      "name": "age_band",
+                      "expression": "`age_band`"
+                    },
+                    {
+                      "name": "measure(purchase_rate)",
+                      "expression": "MEASURE(`purchase_rate`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "showDescription": true,
+                "title": {
+                  "value": "Purchase Rate by Age Group ",
+                  "fields": []
+                },
+                "description": {
+                  "value": "Younger customers convert far better: the 30–39 group buys at 59.5% versus 32.2% for customers over 60, a 27-point spread.",
+                  "fields": []
+                }
+              },
+              "annotations": [
+                {
+                  "encodings": {
+                    "color": {
+                      "value": "#39495A"
+                    },
+                    "label": {
+                      "value": "All customers: 48.1%"
+                    },
+                    "type": "constant",
+                    "y": {
+                      "dataValue": "0.481",
+                      "dataType": "DOUBLE"
+                    }
+                  },
+                  "type": "horizontal-line"
+                }
+              ],
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "age_band",
+                  "axis": {
+                    "hideTitle": true
+                  },
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "y": {
+                  "fieldName": "measure(purchase_rate)",
+                  "axis": {
+                    "title": "Purchase Rate"
+                  },
+                  "format": {
+                    "decimalPlaces": {
+                      "places": 1,
+                      "type": "exact"
+                    },
+                    "type": "number-percent"
+                  },
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                },
+                "color": {
+                  "fieldName": "age_band",
+                  "legend": {
+                    "hide": true
+                  },
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "label": {
+                  "show": true,
+                  "text": {
+                    "fieldName": "measure(purchase_rate)",
+                    "format": {
+                      "decimalPlaces": {
+                        "places": 1,
+                        "type": "exact"
+                      },
+                      "type": "number-percent"
+                    }
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 7,
+            "width": 6,
+            "height": 5
+          }
+        },
+        {
+          "widget": {
+            "name": "chart_income",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "sunvolt_customers",
+                  "fields": [
+                    {
+                      "name": "income_level",
+                      "expression": "`income_level`"
+                    },
+                    {
+                      "name": "measure(purchase_rate)",
+                      "expression": "MEASURE(`purchase_rate`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "showDescription": true,
+                "title": {
+                  "value": "Purchase Rate by Income Band ",
+                  "fields": []
+                },
+                "description": {
+                  "value": "Income is not the driver it seems: every band above $30k converts at 48-50%, and only under-$30k households (40.1%) lag, a price problem, not a demand problem. ",
+                  "fields": []
+                }
+              },
+              "version": 3,
+              "annotations": [
+                {
+                  "encodings": {
+                    "color": {
+                      "value": "#39495A"
+                    },
+                    "label": {
+                      "value": "All customers: 48.1%"
+                    },
+                    "type": "constant",
+                    "y": {
+                      "dataValue": "0.481",
+                      "dataType": "DOUBLE"
+                    }
+                  },
+                  "type": "horizontal-line"
+                }
+              ],
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "income_level",
+                  "axis": {
+                    "hideTitle": true
+                  },
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "y": {
+                  "fieldName": "measure(purchase_rate)",
+                  "axis": {
+                    "title": "Purchase Rate"
+                  },
+                  "format": {
+                    "decimalPlaces": {
+                      "places": 1,
+                      "type": "exact"
+                    },
+                    "type": "number-percent"
+                  },
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                },
+                "color": {
+                  "fieldName": "income_level",
+                  "legend": {
+                    "hide": true
+                  },
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "label": {
+                  "show": true,
+                  "text": {
+                    "fieldName": "measure(purchase_rate)",
+                    "format": {
+                      "decimalPlaces": {
+                        "places": 1,
+                        "type": "exact"
+                      },
+                      "type": "number-percent"
+                    }
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 12,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "chart_region",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "sunvolt_customers",
+                  "fields": [
+                    {
+                      "name": "region",
+                      "expression": "`region`"
+                    },
+                    {
+                      "name": "measure(purchase_rate)",
+                      "expression": "MEASURE(`purchase_rate`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "showDescription": true,
+                "title": {
+                  "value": "Purchase Rate by Region",
+                  "fields": []
+                },
+                "description": {
+                  "value": "Pacific converts best (58.9%) while North America, home to half our customers, converts worst (43.3%).",
+                  "fields": []
+                }
+              },
+              "annotations": [
+                {
+                  "encodings": {
+                    "color": {
+                      "value": "#39495A"
+                    },
+                    "label": {
+                      "value": "All customers: 48.1%"
+                    },
+                    "type": "constant",
+                    "y": {
+                      "dataValue": "0.481",
+                      "dataType": "DOUBLE"
+                    }
+                  },
+                  "type": "horizontal-line"
+                }
+              ],
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "region",
+                  "axis": {
+                    "hideTitle": true
+                  },
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "y": {
+                  "fieldName": "measure(purchase_rate)",
+                  "axis": {
+                    "title": "Purchase Rate"
+                  },
+                  "format": {
+                    "decimalPlaces": {
+                      "places": 1,
+                      "type": "exact"
+                    },
+                    "type": "number-percent"
+                  },
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                },
+                "color": {
+                  "fieldName": "region",
+                  "legend": {
+                    "hide": true
+                  },
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "label": {
+                  "show": true,
+                  "text": {
+                    "fieldName": "measure(purchase_rate)",
+                    "format": {
+                      "decimalPlaces": {
+                        "places": 1,
+                        "type": "exact"
+                      },
+                      "type": "number-percent"
+                    }
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 7,
+            "width": 6,
+            "height": 5
+          }
+        },
+        {
+          "widget": {
+            "name": "chart_distance",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "sunvolt_customers",
+                  "fields": [
+                    {
+                      "name": "distance_from_installer",
+                      "expression": "`distance_from_installer`"
+                    },
+                    {
+                      "name": "measure(purchase_rate)",
+                      "expression": "MEASURE(`purchase_rate`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "showDescription": true,
+                "title": {
+                  "value": "Purchase Rate by Distance from Installer",
+                  "fields": []
+                },
+                "description": {
+                  "value": "Every kilometre from an installer costs sales: conversion falls from 54.6% within 1 km to 29.7% beyond 10 km.*The 2-5 km band is an exception at 58.6% and worth investigating, but the overall pattern holds.*",
+                  "fields": []
+                }
+              },
+              "annotations": [
+                {
+                  "encodings": {
+                    "color": {
+                      "value": "#39495A"
+                    },
+                    "label": {
+                      "value": "All customers: 48.1%"
+                    },
+                    "type": "constant",
+                    "y": {
+                      "dataValue": "0.481",
+                      "dataType": "DOUBLE"
+                    }
+                  },
+                  "type": "horizontal-line"
+                }
+              ],
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "distance_from_installer",
+                  "axis": {
+                    "hideTitle": true
+                  },
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "y": {
+                  "fieldName": "measure(purchase_rate)",
+                  "axis": {
+                    "title": "Purchase Rate"
+                  },
+                  "format": {
+                    "decimalPlaces": {
+                      "places": 1,
+                      "type": "exact"
+                    },
+                    "type": "number-percent"
+                  },
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                },
+                "color": {
+                  "fieldName": "distance_from_installer",
+                  "legend": {
+                    "hide": true
+                  },
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "label": {
+                  "show": true,
+                  "text": {
+                    "fieldName": "measure(purchase_rate)",
+                    "format": {
+                      "decimalPlaces": {
+                        "places": 1,
+                        "type": "exact"
+                      },
+                      "type": "number-percent"
+                    }
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 12,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "page_filter_region",
+            "queries": [
+              {
+                "name": "dashboards/01f1dcdbbba7111fa289535a7367a6c3/datasets/01f1dcdfe0d41103a40aa1d70fba90a9_region",
+                "query": {
+                  "datasetName": "sunvolt_customers",
+                  "fields": [
+                    {
+                      "name": "region",
+                      "expression": "`region`"
+                    },
+                    {
+                      "name": "region_associativity",
+                      "expression": "COUNT_IF(`associative_filter_predicate_group`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "frame": {
+                "showTitle": true,
+                "title": "Region"
+              },
+              "widgetType": "filter-multi-select",
+              "encodings": {
+                "fields": [
+                  {
+                    "fieldName": "region",
+                    "queryName": "dashboards/01f1dcdbbba7111fa289535a7367a6c3/datasets/01f1dcdfe0d41103a40aa1d70fba90a9_region"
+                  }
+                ]
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 4,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "page_filter_age",
+            "queries": [
+              {
+                "name": "dashboards/01f1dcdbbba7111fa289535a7367a6c3/datasets/01f1dcdfe0d41103a40aa1d70fba90a9_age_band",
+                "query": {
+                  "datasetName": "sunvolt_customers",
+                  "fields": [
+                    {
+                      "name": "age_band",
+                      "expression": "`age_band`"
+                    },
+                    {
+                      "name": "age_band_associativity",
+                      "expression": "COUNT_IF(`associative_filter_predicate_group`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "value": "Age Group",
+                  "fields": []
+                }
+              },
+              "widgetType": "filter-multi-select",
+              "encodings": {
+                "fields": [
+                  {
+                    "fieldName": "age_band",
+                    "queryName": "dashboards/01f1dcdbbba7111fa289535a7367a6c3/datasets/01f1dcdfe0d41103a40aa1d70fba90a9_age_band"
+                  }
+                ]
+              }
+            }
+          },
+          "position": {
+            "x": 4,
+            "y": 2,
+            "width": 4,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "page_filter_income",
+            "queries": [
+              {
+                "name": "dashboards/01f1dcdbbba7111fa289535a7367a6c3/datasets/01f1dcdfe0d41103a40aa1d70fba90a9_income_level",
+                "query": {
+                  "datasetName": "sunvolt_customers",
+                  "fields": [
+                    {
+                      "name": "income_level",
+                      "expression": "`income_level`"
+                    },
+                    {
+                      "name": "income_level_associativity",
+                      "expression": "COUNT_IF(`associative_filter_predicate_group`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "frame": {
+                "showTitle": true,
+                "title": "Income Band"
+              },
+              "widgetType": "filter-multi-select",
+              "encodings": {
+                "fields": [
+                  {
+                    "fieldName": "income_level",
+                    "queryName": "dashboards/01f1dcdbbba7111fa289535a7367a6c3/datasets/01f1dcdfe0d41103a40aa1d70fba90a9_income_level"
+                  }
+                ]
+              }
+            }
+          },
+          "position": {
+            "x": 8,
+            "y": 2,
+            "width": 4,
+            "height": 2
+          }
+        }
+      ],
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layoutVersion": "GRID_V1"
+    },
+    {
+      "name": "global_filters",
+      "displayName": "Global Filters",
+      "layout": [
+        {
+          "widget": {
+            "name": "filter_distance",
+            "queries": [
+              {
+                "name": "dashboards/01f1dcdbbba7111fa289535a7367a6c3/datasets/01f1dcdfe0d41103a40aa1d70fba90a9_distance_from_installer",
+                "query": {
+                  "datasetName": "sunvolt_customers",
+                  "fields": [
+                    {
+                      "name": "distance_from_installer",
+                      "expression": "`distance_from_installer`"
+                    },
+                    {
+                      "name": "distance_from_installer_associativity",
+                      "expression": "COUNT_IF(`associative_filter_predicate_group`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "frame": {
+                "showTitle": true,
+                "title": "Distance from Installer"
+              },
+              "widgetType": "filter-multi-select",
+              "encodings": {
+                "fields": [
+                  {
+                    "fieldName": "distance_from_installer",
+                    "queryName": "dashboards/01f1dcdbbba7111fa289535a7367a6c3/datasets/01f1dcdfe0d41103a40aa1d70fba90a9_distance_from_installer"
+                  }
+                ]
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 4,
+            "width": 1,
+            "height": 2
+          }
+        }
+      ],
+      "pageType": "PAGE_TYPE_GLOBAL_FILTERS",
+      "layoutVersion": "GRID_V1"
+    },
+    {
+      "name": "customer_segments",
+      "displayName": "Customer Segments",
+      "layout": [
+        {
+          "widget": {
+            "name": "chart_marital",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "sunvolt_customers",
+                  "fields": [
+                    {
+                      "name": "marital_status",
+                      "expression": "`marital_status`"
+                    },
+                    {
+                      "name": "measure(purchase_rate)",
+                      "expression": "MEASURE(`purchase_rate`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showDescription": true,
+                "showTitle": true,
+                "title": {
+                  "value": "Purchase Rate by Marital Status ",
+                  "fields": []
+                },
+                "description": {
+                  "value": "Singles buy more often than married customers (54.1% vs 42.9%), a gap worth around 60 extra buyers if closed.",
+                  "fields": []
+                }
+              },
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "marital_status",
+                  "axis": {
+                    "hideTitle": true
+                  },
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "y": {
+                  "fieldName": "measure(purchase_rate)",
+                  "axis": {
+                    "title": "Purchase Rate"
+                  },
+                  "format": {
+                    "decimalPlaces": {
+                      "places": 1,
+                      "type": "exact"
+                    },
+                    "type": "number-percent"
+                  },
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                },
+                "color": {
+                  "fieldName": "marital_status",
+                  "legend": {
+                    "hide": true
+                  },
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "label": {
+                  "show": true,
+                  "text": {
+                    "fieldName": "measure(purchase_rate)",
+                    "format": {
+                      "decimalPlaces": {
+                        "places": 1,
+                        "type": "exact"
+                      },
+                      "type": "number-percent"
+                    }
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 4,
+            "width": 6,
+            "height": 5
+          }
+        },
+        {
+          "widget": {
+            "name": "chart_dependents",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "sunvolt_customers",
+                  "fields": [
+                    {
+                      "name": "dependents",
+                      "expression": "`dependents`"
+                    },
+                    {
+                      "name": "measure(purchase_rate)",
+                      "expression": "MEASURE(`purchase_rate`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showDescription": true,
+                "showTitle": true,
+                "title": {
+                  "value": "Purchase Rate by Number of Dependents",
+                  "fields": []
+                },
+                "description": {
+                  "value": "Family size matters in an unexpected way: one-child families buy most (57.4%), five-child families least (22.2%).",
+                  "fields": []
+                }
+              },
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "dependents",
+                  "axis": {
+                    "hideTitle": true
+                  },
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "y": {
+                  "fieldName": "measure(purchase_rate)",
+                  "axis": {
+                    "title": "Purchase Rate"
+                  },
+                  "format": {
+                    "decimalPlaces": {
+                      "places": 1,
+                      "type": "exact"
+                    },
+                    "type": "number-percent"
+                  },
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                },
+                "color": {
+                  "fieldName": "dependents",
+                  "legend": {
+                    "hide": true
+                  },
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "label": {
+                  "show": true,
+                  "text": {
+                    "fieldName": "measure(purchase_rate)",
+                    "format": {
+                      "decimalPlaces": {
+                        "places": 1,
+                        "type": "exact"
+                      },
+                      "type": "number-percent"
+                    }
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 4,
+            "width": 6,
+            "height": 5
+          }
+        },
+        {
+          "widget": {
+            "name": "untapped_table",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "sunvolt_opportunity",
+                  "fields": [
+                    {
+                      "name": "segment",
+                      "expression": "`segment`"
+                    },
+                    {
+                      "name": "measure(customers)",
+                      "expression": "MEASURE(`customers`)"
+                    },
+                    {
+                      "name": "measure(current_rate)",
+                      "expression": "MEASURE(`current_rate`)"
+                    },
+                    {
+                      "name": "measure(gap_to_benchmark)",
+                      "expression": "MEASURE(`gap_to_benchmark`)"
+                    },
+                    {
+                      "name": "measure(est_extra_buyers)",
+                      "expression": "MEASURE(`est_extra_buyers`)"
+                    }
+                  ],
+                  "disaggregated": false,
+                  "orders": [
+                    {
+                      "direction": "ASC",
+                      "expression": "`segment`"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showDescription": true,
+                "showTitle": true,
+                "title": {
+                  "value": "Untapped Opportunity ",
+                  "fields": []
+                },
+                "description": {
+                  "value": "Each segment, its purchase rate, the gap to its best comparable group, and the extra buyers we would gain by closing that gap. Segments overlap (e.g. married customers also live in North America), so rows cannot be added together.",
+                  "fields": []
+                }
+              },
+              "displayRowNumbers": false,
+              "version": 2,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "segment",
+                    "contentAlignment": "left"
+                  },
+                  {
+                    "fieldName": "measure(customers)",
+                    "contentAlignment": "right"
+                  },
+                  {
+                    "fieldName": "measure(current_rate)",
+                    "contentAlignment": "right",
+                    "format": {
+                      "decimalPlaces": {
+                        "places": 1,
+                        "type": "exact"
+                      },
+                      "type": "number-percent"
+                    }
+                  },
+                  {
+                    "fieldName": "measure(gap_to_benchmark)",
+                    "contentAlignment": "right",
+                    "format": {
+                      "decimalPlaces": {
+                        "places": 1,
+                        "type": "exact"
+                      },
+                      "type": "number-percent"
+                    }
+                  },
+                  {
+                    "fieldName": "measure(est_extra_buyers)",
+                    "contentAlignment": "right",
+                    "format": {
+                      "abbreviation": "none",
+                      "decimalPlaces": {
+                        "places": 0,
+                        "type": "exact"
+                      },
+                      "type": "number-plain"
+                    }
+                  }
+                ],
+                "rowOrder": [
+                  {
+                    "by": "column",
+                    "field": {
+                      "index": 0
+                    }
+                  }
+                ]
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 12,
+            "width": 12,
+            "height": 5
+          }
+        },
+        {
+          "widget": {
+            "name": "untapped_intro",
+            "spec": {
+              "widgetType": "text",
+              "version": 1,
+              "encodings": {
+                "text": {
+                  "lines": [
+                    "<span style=\"font-size:18px\">**Keywords:**</span>\n",
+                    "\n",
+                    "**Gap to Benchmark** = how far below its best-matching group this segment buys (e.g. North America vs Pacific, married vs singles)\n",
+                    "\n",
+                    "**Est. Extra Buyers** = extra sales we can win from customers we already have therefore no new customers needed."
+                  ],
+                  "fields": []
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 9,
+            "width": 12,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "c2755e35",
+            "spec": {
+              "widgetType": "text",
+              "version": 1,
+              "encodings": {
+                "text": {
+                  "lines": [
+                    "# CUSTOMER SEGMENTS\n",
+                    "\n",
+                    "**Aim: Shows which customers buy, which don't, and where SunVolt could gain more customers.**"
+                  ],
+                  "fields": []
+                }
+              }
+            },
+            "specExtensions": {
+              "widgetBackgroundColor": {
+                "light": "#F4F6F8"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 12,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "9b7a26b4",
+            "queries": [
+              {
+                "name": "dashboards/01f1dcdbbba7111fa289535a7367a6c3/datasets/01f1dcdfe0d41103a40aa1d70fba90a9_region",
+                "query": {
+                  "datasetName": "sunvolt_customers",
+                  "fields": [
+                    {
+                      "name": "region",
+                      "expression": "`region`"
+                    },
+                    {
+                      "name": "region_associativity",
+                      "expression": "COUNT_IF(`associative_filter_predicate_group`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "value": "Region",
+                  "fields": []
+                }
+              },
+              "widgetType": "filter-multi-select",
+              "encodings": {
+                "fields": [
+                  {
+                    "fieldName": "region",
+                    "queryName": "dashboards/01f1dcdbbba7111fa289535a7367a6c3/datasets/01f1dcdfe0d41103a40aa1d70fba90a9_region"
+                  }
+                ]
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 4,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "88e435a5",
+            "queries": [
+              {
+                "name": "dashboards/01f1dcdbbba7111fa289535a7367a6c3/datasets/01f1dcdfe0d41103a40aa1d70fba90a9_age_band",
+                "query": {
+                  "datasetName": "sunvolt_customers",
+                  "fields": [
+                    {
+                      "name": "age_band",
+                      "expression": "`age_band`"
+                    },
+                    {
+                      "name": "age_band_associativity",
+                      "expression": "COUNT_IF(`associative_filter_predicate_group`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "value": "Age Group",
+                  "fields": []
+                }
+              },
+              "widgetType": "filter-multi-select",
+              "encodings": {
+                "fields": [
+                  {
+                    "fieldName": "age_band",
+                    "queryName": "dashboards/01f1dcdbbba7111fa289535a7367a6c3/datasets/01f1dcdfe0d41103a40aa1d70fba90a9_age_band"
+                  }
+                ]
+              }
+            }
+          },
+          "position": {
+            "x": 4,
+            "y": 2,
+            "width": 4,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "c8dc6db8",
+            "queries": [
+              {
+                "name": "dashboards/01f1dcdbbba7111fa289535a7367a6c3/datasets/01f1dcdfe0d41103a40aa1d70fba90a9_income_level",
+                "query": {
+                  "datasetName": "sunvolt_customers",
+                  "fields": [
+                    {
+                      "name": "income_level",
+                      "expression": "`income_level`"
+                    },
+                    {
+                      "name": "income_level_associativity",
+                      "expression": "COUNT_IF(`associative_filter_predicate_group`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "value": "Income Band",
+                  "fields": []
+                }
+              },
+              "widgetType": "filter-multi-select",
+              "encodings": {
+                "fields": [
+                  {
+                    "fieldName": "income_level",
+                    "queryName": "dashboards/01f1dcdbbba7111fa289535a7367a6c3/datasets/01f1dcdfe0d41103a40aa1d70fba90a9_income_level"
+                  }
+                ]
+              }
+            }
+          },
+          "position": {
+            "x": 8,
+            "y": 2,
+            "width": 4,
+            "height": 2
+          }
+        }
+      ],
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layoutVersion": "GRID_V1"
+    },
+    {
+      "name": "opportunity_actions",
+      "displayName": "Key Business Insights",
+      "layout": [
+        {
+          "widget": {
+            "name": "findings_header",
+            "spec": {
+              "widgetType": "text",
+              "version": 1,
+              "encodings": {
+                "text": {
+                  "lines": [
+                    "# KEY BUSINESS INSIGHTS<span style=\"font-size:14px\">**&#32;**</span>\n",
+                    "\n",
+                    "<span style=\"font-size:14px\">**Aim: Highlights the main findings and five recommended business actions.**</span>\n",
+                    "<p>&nbsp;</p>\n"
+                  ],
+                  "fields": []
+                }
+              }
+            },
+            "specExtensions": {
+              "widgetBackgroundColor": {
+                "light": "#F4F6F8"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 12,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "finding_income",
+            "spec": {
+              "widgetType": "text",
+              "version": 1,
+              "encodings": {
+                "text": {
+                  "lines": [
+                    "## Key Findings Summary\n",
+                    "<p>&nbsp;</p>\n",
+                    "\n",
+                    "SunVolt Energy has 1,000 customers, and 48.1% of them purchased a solar backup system. However, when we look more closely at the results, we can see that some customer groups are more likely to buy than others.\n",
+                    "\n",
+                    "**1. Age makes a difference**: Customers in their thirties are the most likely to buy, with a purchase rate of 59.5%. This drops to 32.2% among customers aged 60 and above. This suggests that customers in their thirties are currently a stronger market for SunVolt.\n",
+                    "\n",
+                    "**2. Location affects purchases**: Customers in the Pacific region have the highest purchase rate at 58.9%, while North America has a lower rate of 43.3%, despite having the largest share of customers. Distance also seems to matter. About 54.6% of customers who live within 1 km of an installer make a purchase, compared with only 29.7% of those who live more than 10 km away. On average, buyers live closer to installers than non-buyers do.\n",
+                    "\n",
+                    "**3. Household size and marital status show different buying patterns**: Single customers are more likely to purchase than married customers, at 54.1% compared with 42.9%. Households with one dependent have the highest purchase rate at 57.4%, while households with five dependents have the lowest at 22.2%.\n",
+                    "\n",
+                    "**4. Income does not make as much difference as expected**: Customers earning above $30,000 have fairly similar purchase rates, ranging between 48% and 50%. Customers earning below $30,000 have a lower rate of 40.1%. This suggests that the upfront cost may be a barrier for some lower-income customers. Offering suitable payment or financing options could be worth exploring.\n",
+                    "\n",
+                    "<span style=\"font-weight: 700;\">*Overall finding:The results show that SunVolt has opportunities to improve sales among customers who are less likely to purchase, particularly in North America and areas further away from installers. Understanding customers' needs and making solar systems more accessible could help the business reach more potential buyers.*</span>"
+                  ],
+                  "fields": []
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 12,
+            "height": 9
+          }
+        },
+        {
+          "widget": {
+            "name": "actions_panel",
+            "spec": {
+              "widgetType": "text",
+              "version": 1,
+              "encodings": {
+                "text": {
+                  "lines": [
+                    "## Business Recommendations\n",
+                    "\n",
+                    "*Listed in order of expected impact*\n",
+                    "\n",
+                    "**1. Improve sales in North America**: North America has 508 customers but a lower purchase rate (43.3%) than the Pacific region (58.9%). SunVolt should look at local prices, competitors and installer availability to understand why fewer customers are buying. Improving sales in this region could bring in an estimated 31–79 additional buyers.\n",
+                    "\n",
+                    "**2. Focus on married customers and families**: Married customers are less likely to buy than single customers. SunVolt could introduce family packages that offer backup power for the whole household, especially for homeowners aged 40–49. This could help attract customers who have not purchased yet.\n",
+                    "\n",
+                    "**3. Make solar systems easier to afford**: Customers earning below $30,000 and larger households have lower purchase rates. SunVolt could consider instalment plans or other payment options to make its systems more affordable and encourage more purchases.\n",
+                    "\n",
+                    "**4. Make installation services more accessible**: Customers who live further away from installers are less likely to buy. SunVolt could look into mobile installation teams, more local installers and reduced travel fees to make its services easier to access.\n",
+                    "\n",
+                    "**5. Grow in regions with stronger sales**: The Pacific region has the highest purchase rate at 58.9%. SunVolt could study what works well in this region and consider using similar approaches in other areas with potential for growth.\n",
+                    "\n",
+                    "### Potential business value\n",
+                    "\n",
+                    "*Improving sales in North America alone could result in an estimated 31–79 additional buyers. At an assumed average system price of $12,000, this represents approximately $372,000–$948,000 in potential revenue. These figures are estimates based on the survey results, not guaranteed sales and if roughly 20% of that is gross margin, that's about $74,000–$190,000 in profit*"
+                  ],
+                  "fields": []
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 11,
+            "width": 12,
+            "height": 9
+          }
+        }
+      ],
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layoutVersion": "GRID_V1"
+    },
+    {
+      "name": "details",
+      "displayName": "Details",
+      "layout": [
+        {
+          "widget": {
+            "name": "full_data_table",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "sunvolt_details",
+                  "fields": [
+                    {
+                      "name": "customer_id",
+                      "expression": "`customer_id`"
+                    },
+                    {
+                      "name": "age",
+                      "expression": "`age`"
+                    },
+                    {
+                      "name": "gender",
+                      "expression": "`gender`"
+                    },
+                    {
+                      "name": "marital_status",
+                      "expression": "`marital_status`"
+                    },
+                    {
+                      "name": "household_dependents",
+                      "expression": "`household_dependents`"
+                    },
+                    {
+                      "name": "education_level",
+                      "expression": "`education_level`"
+                    },
+                    {
+                      "name": "occupation",
+                      "expression": "`occupation`"
+                    },
+                    {
+                      "name": "annual_income",
+                      "expression": "`annual_income`"
+                    },
+                    {
+                      "name": "income_band",
+                      "expression": "`income_band`"
+                    },
+                    {
+                      "name": "homeowner_status",
+                      "expression": "`homeowner_status`"
+                    },
+                    {
+                      "name": "vehicles_owned",
+                      "expression": "`vehicles_owned`"
+                    },
+                    {
+                      "name": "distance_band",
+                      "expression": "`distance_band`"
+                    },
+                    {
+                      "name": "distance_order",
+                      "expression": "`distance_order`"
+                    },
+                    {
+                      "name": "region",
+                      "expression": "`region`"
+                    },
+                    {
+                      "name": "purchased",
+                      "expression": "`purchased`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showDescription": true,
+                "showTitle": true,
+                "title": {
+                  "value": "SunVolt Customers ",
+                  "fields": []
+                },
+                "description": {
+                  "value": "All 1,000 cleaned customer records with every column:  the full dataset behind every chart in this dashboard.",
+                  "fields": []
+                }
+              },
+              "displayRowNumbers": false,
+              "version": 2,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "customer_id"
+                  },
+                  {
+                    "fieldName": "age"
+                  },
+                  {
+                    "fieldName": "gender"
+                  },
+                  {
+                    "fieldName": "marital_status"
+                  },
+                  {
+                    "fieldName": "household_dependents"
+                  },
+                  {
+                    "fieldName": "education_level"
+                  },
+                  {
+                    "fieldName": "occupation"
+                  },
+                  {
+                    "fieldName": "annual_income",
+                    "format": {
+                      "abbreviation": "none",
+                      "type": "number-plain"
+                    }
+                  },
+                  {
+                    "fieldName": "income_band"
+                  },
+                  {
+                    "fieldName": "homeowner_status"
+                  },
+                  {
+                    "fieldName": "vehicles_owned"
+                  },
+                  {
+                    "fieldName": "distance_band"
+                  },
+                  {
+                    "fieldName": "distance_order"
+                  },
+                  {
+                    "fieldName": "region"
+                  },
+                  {
+                    "fieldName": "purchased"
+                  }
+                ]
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 4,
+            "width": 12,
+            "height": 8
+          }
+        },
+        {
+          "widget": {
+            "name": "f826d85d",
+            "spec": {
+              "widgetType": "text",
+              "version": 1,
+              "encodings": {
+                "text": {
+                  "lines": [
+                    "# SUNVOLT ENERGY: FULL CUSTOMER DATA\n",
+                    "\n",
+                    "**Aim: Provides the cleaned customer data behind the charts for reference and checking.**"
+                  ],
+                  "fields": []
+                }
+              }
+            },
+            "specExtensions": {
+              "widgetBackgroundColor": {
+                "light": "#F4F6F8"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 12,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "126efcbf",
+            "queries": [
+              {
+                "name": "dashboards/01f1dcdbbba7111fa289535a7367a6c3/datasets/01f1dd1b6f381d8ead29944f67aa2c83_region",
+                "query": {
+                  "datasetName": "sunvolt_details",
+                  "fields": [
+                    {
+                      "name": "region",
+                      "expression": "`region`"
+                    },
+                    {
+                      "name": "region_associativity",
+                      "expression": "COUNT_IF(`associative_filter_predicate_group`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "frame": {
+                "showTitle": true,
+                "title": "Region"
+              },
+              "widgetType": "filter-multi-select",
+              "encodings": {
+                "fields": [
+                  {
+                    "fieldName": "region",
+                    "queryName": "dashboards/01f1dcdbbba7111fa289535a7367a6c3/datasets/01f1dd1b6f381d8ead29944f67aa2c83_region"
+                  }
+                ]
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 4,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "4e22a370",
+            "queries": [
+              {
+                "name": "dashboards/01f1dcdbbba7111fa289535a7367a6c3/datasets/01f1dd1b6f381d8ead29944f67aa2c83_age_group",
+                "query": {
+                  "datasetName": "sunvolt_details",
+                  "fields": [
+                    {
+                      "name": "age_group",
+                      "expression": "`age_group`"
+                    },
+                    {
+                      "name": "age_group_associativity",
+                      "expression": "COUNT_IF(`associative_filter_predicate_group`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "frame": {
+                "showTitle": true,
+                "title": "Age Group"
+              },
+              "widgetType": "filter-multi-select",
+              "encodings": {
+                "fields": [
+                  {
+                    "fieldName": "age_group",
+                    "queryName": "dashboards/01f1dcdbbba7111fa289535a7367a6c3/datasets/01f1dd1b6f381d8ead29944f67aa2c83_age_group"
+                  }
+                ]
+              }
+            }
+          },
+          "position": {
+            "x": 4,
+            "y": 2,
+            "width": 4,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "69dd070c",
+            "queries": [
+              {
+                "name": "dashboards/01f1dcdbbba7111fa289535a7367a6c3/datasets/01f1dd1b6f381d8ead29944f67aa2c83_income_band",
+                "query": {
+                  "datasetName": "sunvolt_details",
+                  "fields": [
+                    {
+                      "name": "income_band",
+                      "expression": "`income_band`"
+                    },
+                    {
+                      "name": "income_band_associativity",
+                      "expression": "COUNT_IF(`associative_filter_predicate_group`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "frame": {
+                "showTitle": true,
+                "title": "Income Band"
+              },
+              "widgetType": "filter-multi-select",
+              "encodings": {
+                "fields": [
+                  {
+                    "fieldName": "income_band",
+                    "queryName": "dashboards/01f1dcdbbba7111fa289535a7367a6c3/datasets/01f1dd1b6f381d8ead29944f67aa2c83_income_band"
+                  }
+                ]
+              }
+            }
+          },
+          "position": {
+            "x": 8,
+            "y": 2,
+            "width": 4,
+            "height": 2
+          }
+        }
+      ],
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layoutVersion": "GRID_V1"
+    }
+  ],
+  "uiSettings": {
+    "theme": {
+      "canvasBackgroundColor": {
+        "light": "#E9EDF2",
+        "dark": "#E9EDF2"
+      },
+      "widgetBackgroundColor": {
+        "light": "#F4F6F8",
+        "dark": "#F4F6F8"
+      },
+      "widgetBorderColor": {
+        "light": "#D5DDE5",
+        "dark": "#D5DDE5"
+      },
+      "fontColor": {
+        "light": "#17324D",
+        "dark": "#17324D"
+      },
+      "selectionColor": {
+        "light": "#1F4E79",
+        "dark": "#1F4E79"
+      },
+      "visualizationColors": [
+        "#142D4E",
+        "#1F4E79",
+        "#356F9F",
+        "#6F9FC5",
+        "#A9C6DE"
+      ],
+      "widgetHeaderAlignment": "CENTER",
+      "widgetPadding": 16,
+      "widgetMargin": 8,
+      "widgetCornerRadius": 8,
+      "widgetShadow": 10,
+      "continuousGradient": {
+        "lightMode": {
+          "colorScheme": "blues"
+        },
+        "darkMode": {
+          "colorScheme": "blues"
+        }
+      },
+      "fontSettings": {
+        "base": {
+          "fontFamily": "Inter",
+          "fontColor": {
+            "light": "#39495A",
+            "dark": "#39495A"
+          }
+        },
+        "widgetTitle": {
+          "fontFamily": "Inter",
+          "fontColor": {
+            "light": "#142D4E",
+            "dark": "#142D4E"
+          },
+          "fontWeight": 700
+        },
+        "widgetDescription": {
+          "fontFamily": "Inter",
+          "fontColor": {
+            "light": "#8795A5",
+            "dark": "#8795A5"
+          }
+        },
+        "fieldTitle": {
+          "fontColor": {
+            "light": "#39495A",
+            "dark": "#39495A"
+          }
+        },
+        "fieldValue": {
+          "fontColor": {
+            "light": "#39495A",
+            "dark": "#596A7C"
+          }
+        }
+      },
+      "gridLineColor": {
+        "light": "#DDE4EC",
+        "dark": "#DDE4EC"
+      },
+      "axisLineColor": {
+        "light": "#C7D2DC",
+        "dark": "#C7D2DC"
+      },
+      "visualizationColorMappings": [
+        {
+          "value": "1. Under 30",
+          "color": "#6F9FC5"
+        },
+        {
+          "value": "2. 30-39",
+          "color": "#142D4E"
+        },
+        {
+          "value": "3. 40-49",
+          "color": "#1F4E79"
+        },
+        {
+          "value": "4. 50-59",
+          "color": "#356F9F"
+        },
+        {
+          "value": "5. 60+",
+          "color": "#A9C6DE"
+        },
+        {
+          "value": "Single",
+          "color": "#142D4E"
+        },
+        {
+          "value": "Married",
+          "color": "#6F9FC5"
+        },
+        {
+          "value": "0",
+          "color": "#A9C6DE"
+        },
+        {
+          "value": "1",
+          "color": "#142D4E"
+        },
+        {
+          "value": "2",
+          "color": "#6F9FC5"
+        },
+        {
+          "value": "3",
+          "color": "#356F9F"
+        },
+        {
+          "value": "4",
+          "color": "#1F4E79"
+        },
+        {
+          "value": "5",
+          "color": "#A9C6DE"
+        },
+        {
+          "value": "1. Under $30k",
+          "color": "#A9C6DE"
+        },
+        {
+          "value": "2. $30k-49k",
+          "color": "#6F9FC5"
+        },
+        {
+          "value": "3. $50k-69k",
+          "color": "#356F9F"
+        },
+        {
+          "value": "4. $70k-99k",
+          "color": "#1F4E79"
+        },
+        {
+          "value": "5. $100k+",
+          "color": "#142D4E"
+        },
+        {
+          "value": "Pacific",
+          "color": "#142D4E"
+        },
+        {
+          "value": "Europe",
+          "color": "#356F9F"
+        },
+        {
+          "value": "North America",
+          "color": "#6F9FC5"
+        },
+        {
+          "value": "1. 0-1 km",
+          "color": "#142D4E"
+        },
+        {
+          "value": "2. 1-2 km",
+          "color": "#1F4E79"
+        },
+        {
+          "value": "3. 2-5 km",
+          "color": "#356F9F"
+        },
+        {
+          "value": "4. 5-10 km",
+          "color": "#6F9FC5"
+        },
+        {
+          "value": "5. 10+ km",
+          "color": "#A9C6DE"
+        }
+      ]
+    },
+    "applyModeEnabled": false
+  }
+}
